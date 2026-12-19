@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#111b21">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Chat videos">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <title>Chat de videos</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script defer src="config.js"></script>
+</head>
+<body>
+  <main id="authView" class="auth-view">
+    <section class="auth-card">
+      <h1>Chat de videos</h1>
+      <p class="muted">Inicia sesión para enviar instrucciones y ver el estado del día.</p>
+      <div id="setupNotice" class="notice hidden">
+        Falta conectar Supabase en <strong>config.js</strong>: coloca la URL del proyecto y la publishable/anon key.
+      </div>
+      <label>Nombre
+        <input id="displayName" autocomplete="name" placeholder="Jason">
+      </label>
+      <label>Correo
+        <input id="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="tu@correo.com">
+      </label>
+      <label>Contraseña
+        <input id="password" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="Tu contraseña">
+      </label>
+      <div class="row">
+        <button id="loginBtn" class="primary">Entrar</button>
+        <button id="signupBtn">Crear cuenta</button>
+      </div>
+      <p id="authMessage" class="message"></p>
+    </section>
+  </main>
+
+  <main id="appView" class="app hidden">
+    <aside class="sidebar">
+      <header class="sidebar-head">
+        <div>
+          <strong id="meName">Chat de videos</strong>
+          <small id="meRole"></small>
+        </div>
+        <button id="logoutBtn" class="ghost">Salir</button>
+      </header>
+
+      <nav class="tabs">
+        <button id="chatsTab" class="tab active">Chats</button>
+        <button id="statusTab" class="tab">Estado</button>
+        <button id="historyTab" class="tab">Historial</button>
+      </nav>
+
+      <section id="chatListPanel">
+        <input id="chatSearch" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="Buscar chat1, chat2...">
+        <div id="chatList" class="chat-list"></div>
+      </section>
+
+      <section class="tools">
+        <details>
+          <summary>Reclamar propietario</summary>
+          <input id="claimCode" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Código de propietario">
+          <button id="claimBtn">Reclamar cuenta de propietario</button>
+        </details>
+        <details>
+          <summary>Entrar con invitación</summary>
+          <input id="inviteCode" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Código del chat privado">
+          <button id="joinBtn">Entrar al chat</button>
+        </details>
+        <p id="toolMessage" class="message"></p>
+      </section>
+    </aside>
+
+    <section id="chatPanel" class="chat-panel">
+      <header class="chat-head">
+        <button id="backToChatsBtn" class="back-btn" type="button" aria-label="Volver a los chats">‹</button>
+        <div class="head-text">
+          <strong id="chatTitle">Selecciona un chat</strong>
+          <small id="chatSubtitle"></small>
+        </div>
+        <button id="copyInviteBtn" class="ghost hidden">Copiar invitación</button>
+      </header>
+      <div id="messages" class="messages"></div>
+      <form id="composer" class="composer">
+        <textarea id="messageInput" rows="1" enterkeyhint="send" placeholder="Escribe un mensaje" aria-label="Escribe un mensaje"></textarea>
+        <button class="primary send-btn" type="submit" aria-label="Enviar mensaje">➤</button>
+      </form>
+    </section>
+
+    <section id="statusPanel" class="status-panel hidden">
+      <header class="chat-head">
+        <button id="backFromStatusBtn" class="back-btn" type="button" aria-label="Volver a los chats">‹</button>
+        <div class="head-text">
+          <strong>Estado de hoy</strong>
+          <small id="statusDate"></small>
+        </div>
+        <button id="refreshStatusBtn" class="ghost">Actualizar</button>
+      </header>
+      <div class="status-wrap">
+        <article id="taskCard" class="task-card opaque">
+          <div class="card-top">
+            <span id="taskBadge" class="badge">Aún no se ha hecho</span>
+            <span id="taskNiche" class="muted"></span>
+          </div>
+          <h2 id="taskTitle">Tarea diaria de videos</h2>
+          <dl>
+            <div><dt>Inicio</dt><dd id="taskStart">—</dd></div>
+            <div><dt>Final</dt><dd id="taskEnd">—</dd></div>
+            <div><dt>Duración</dt><dd id="taskDuration">—</dd></div>
+            <div><dt>Cuenta de YouTube</dt><dd id="taskYoutube">—</dd></div>
+          </dl>
+          <p id="taskSummary" class="summary"></p>
+
+          <details id="complicationsBox" class="detail-box">
+            <summary id="complicationsSummary">Sin complicaciones registradas</summary>
+            <ul id="complicationsList"></ul>
+          </details>
+
+          <section>
+            <h3>Likes y comentarios</h3>
+            <ul id="actionsList" class="actions"></ul>
+          </section>
+          <p id="opaqueHint" class="muted">Toca esta tarjeta para ver el historial de todos los días.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="historyPanel" class="history-panel hidden">
+      <header class="chat-head">
+        <button id="backFromHistoryBtn" class="back-btn" type="button" aria-label="Volver">‹</button>
+        <div class="head-text">
+          <strong>Historial de tarjetas</strong>
+          <small>Días pasados, hoy y programados</small>
+        </div>
+      </header>
+      <div class="history-toolbar">
+        <button id="openChatBtn" class="primary" type="button">Abrir chat</button>
+        <button id="downloadTxtBtn" type="button">Descargar lista TXT</button>
+      </div>
+      <p id="historyMessage" class="message history-message"></p>
+      <div id="historyList" class="history-list"></div>
+    </section>
+  </main>
+
+  <script defer src="app.js"></script>
+</body>
+</html>

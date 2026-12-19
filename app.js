@@ -1,0 +1,735 @@
+const cfg = window.CHAT_CONFIG || {};
+const configured =
+  cfg.SUPABASE_URL &&
+  cfg.SUPABASE_PUBLISHABLE_KEY &&
+  !cfg.SUPABASE_URL.includes("TU-PROYECTO") &&
+  !cfg.SUPABASE_PUBLISHABLE_KEY.includes("TU_PUBLISHABLE");
+
+const $ = (id) => document.getElementById(id);
+const authView = $("authView");
+const appView = $("appView");
+let supabaseClient = null;
+let currentUser = null;
+let currentProfile = null;
+let chats = [];
+let activeChat = null;
+let messageChannel = null;
+let statusChannel = null;
+let profileNames = new Map();
+let chatSearchTimer = null;
+let chatSearchSeq = 0;
+const mobileQuery = window.matchMedia("(max-width: 760px)");
+
+function setMobileView(view) {
+  document.body.classList.remove("mobile-list", "mobile-chat", "mobile-status", "mobile-history");
+  document.body.classList.add(`mobile-${view}`);
+}
+setMobileView("list");
+
+function syncAppHeight() {
+  const height = window.visualViewport?.height || window.innerHeight;
+  document.documentElement.style.setProperty("--app-height", `${Math.round(height)}px`);
+}
+syncAppHeight();
+window.visualViewport?.addEventListener("resize", syncAppHeight);
+window.addEventListener("orientationchange", () => setTimeout(syncAppHeight, 80));
+
+if (!configured) {
+  $("setupNotice").classList.remove("hidden");
+} else {
+  supabaseClient = window.supabase.createClient(
+    cfg.SUPABASE_URL,
+    cfg.SUPABASE_PUBLISHABLE_KEY
+  );
+}
+
+function setText(id, text) {
+  $(id).textContent = text || "";
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function todayInSantoDomingo() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Santo_Domingo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
+}
+
+function formatTime(value) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("es-DO", {
+    timeZone: "America/Santo_Domingo",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit"
+  }).format(new Date(value));
+}
+
+function formatDate(value) {
+  if (!value) return "—";
+  const date = String(value).includes("T") ? new Date(value) : new Date(`${value}T12:00:00`);
+  return new Intl.DateTimeFormat("es-DO", {
+    timeZone: "America/Santo_Domingo",
+    weekday: "long", day: "numeric", month: "long", year: "numeric"
+  }).format(date);
+}
+
+function setActiveTab(tabId) {
+  ["chatsTab", "statusTab", "historyTab"].forEach((id) =>
+    $(id).classList.toggle("active", id === tabId));
+}
+
+function formatDuration(seconds) {
+  if (seconds === null || seconds === undefined) return "—";
+  const total = Number(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h} h ${m} min ${s} s`;
+  if (m > 0) return `${m} min ${s} s`;
+  return `${s} s`;
+}
+
+async function ensureProfile() {
+  if (!currentUser) return null;
+  const name = $("displayName").value.trim() || currentUser.email || "Usuario";
+
+  let { data, error } = await supabaseClient
+    .from("profiles")
+    .select("*")
+    .eq("id", currentUser.id)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  if (!data) {
+    const inserted = await supabaseClient
+      .from("profiles")
+      .insert({ id: currentUser.id, display_name: name, role: "member" })
+      .select("*")
+      .single();
+    if (inserted.error) throw inserted.error;
+    data = inserted.data;
+  }
+
+  currentProfile = data;
+  $("meName").textContent = data.display_name || "Chat de videos";
+  $("meRole").textContent = data.role === "owner" ? "Propietario" : "Miembro";
+  return data;
+}
+
+async function loadProfileNames() {
+  const { data, error } = await supabaseClient
+    .from("profiles")
+    .select("id, display_name");
+  if (!error && data) {
+    profileNames = new Map(data.map((p) => [p.id, p.display_name]));
+  }
+}
+
+async function fetchChats(query = "") {
+  const clean = query.trim().toLowerCase().replace(/[%_,()]/g, "");
+  const fields = "id, slug, name, kind, agent_can_write, invite_code, is_active";
+
+  // Los dos chats principales siempre vienen, sin descargar los 2000 en el móvil.
+  const specialPromise = supabaseClient
+    .from("chats")
+    .select(fields)
+    .eq("is_active", true)
+    .in("slug", ["instrucciones-diarias", "chat1"]);
+
+  let listPromise;
+  const exactChat = clean.match(/^chat\s*(\d{1,4})$/);
+  if (exactChat) {
+    listPromise = supabaseClient
+      .from("chats").select(fields).eq("is_active", true)
+      .eq("slug", `chat${Number(exactChat[1])}`).limit(1);
+  } else if (clean) {
+    listPromise = supabaseClient
+      .from("chats").select(fields).eq("is_active", true)
+      .or(`name.ilike.%${clean}%,slug.ilike.%${clean}%`)
+      .order("name", { ascending: true }).limit(60);
+  } else {
+    // Primeros chats de amigos en orden numérico real: chat2..chat49.
+    const firstFriendSlugs = Array.from({ length: 48 }, (_, i) => `chat${i + 2}`);
+    listPromise = supabaseClient
+      .from("chats").select(fields).eq("is_active", true)
+      .in("slug", firstFriendSlugs);
+  }
+
+  const [special, list] = await Promise.all([specialPromise, listPromise]);
+  if (special.error) throw special.error;
+  if (list.error) throw list.error;
+
+  const byId = new Map();
+  [...(special.data || []), ...(list.data || [])].forEach((chat) => byId.set(chat.id, chat));
+  const all = [...byId.values()];
+  const priority = { "instrucciones-diarias": 0, "chat1": 1 };
+  all.sort((a, b) => {
+    const pa = priority[a.slug] ?? 2;
+    const pb = priority[b.slug] ?? 2;
+    if (pa !== pb) return pa - pb;
+    return a.name.localeCompare(b.name, "es", { numeric: true });
+  });
+  return all;
+}
+
+function chatSubtitle(chat) {
+  if (!chat) return "";
+  if (chat.kind === "instruction_group") return "Jason envía los videos; jeygit no escribe aquí";
+  if (chat.kind === "private_agent") return "Privado con jeygit";
+  return "Chat privado";
+}
+
+function renderChatList() {
+  const filtered = chats.slice(0, 60);
+  $("chatList").innerHTML = filtered.map((chat) => `
+    <button class="chat-item ${activeChat?.id === chat.id ? "active" : ""}"
+            data-chat-id="${chat.id}"
+            data-initial="${escapeHtml((chat.name || "?").trim().charAt(0).toUpperCase())}">
+      <span>
+        <strong>${escapeHtml(chat.name)}</strong>
+        <small>${escapeHtml(chatSubtitle(chat))}</small>
+      </span>
+    </button>
+  `).join("") || `<p class="muted" style="padding:1rem">No hay chats visibles.</p>`;
+
+  document.querySelectorAll(".chat-item").forEach((button) => {
+    button.addEventListener("click", () => {
+      const chat = chats.find((c) => c.id === button.dataset.chatId);
+      if (chat) openChat(chat);
+    });
+  });
+}
+
+function messageHtml(message) {
+  const mine = message.sender_user_id === currentUser?.id;
+  const sender = message.sender_type === "agent"
+    ? "jeygit"
+    : profileNames.get(message.sender_user_id) || (mine ? "Tú" : "Usuario");
+  const status = message.status ? ` · ${message.status}` : "";
+  return `
+    <article class="bubble ${mine ? "mine" : ""} ${message.sender_type === "agent" ? "agent" : ""}">
+      <strong>${escapeHtml(sender)}</strong><br>
+      ${escapeHtml(message.body)}
+      <span class="meta">${formatTime(message.created_at)}${escapeHtml(status)}</span>
+    </article>
+  `;
+}
+
+async function loadMessages() {
+  if (!activeChat) return;
+  const { data, error } = await supabaseClient
+    .from("messages")
+    .select("*")
+    .eq("chat_id", activeChat.id)
+    .order("created_at", { ascending: false })
+    .limit(120);
+
+  if (error) {
+    $("messages").innerHTML = `<p class="message">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+
+  const ordered = [...data].reverse();
+  $("messages").innerHTML = ordered.map(messageHtml).join("") ||
+    `<p class="muted">Todavía no hay mensajes en este chat.</p>`;
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+function subscribeToMessages() {
+  if (messageChannel) supabaseClient.removeChannel(messageChannel);
+  if (!activeChat) return;
+
+  messageChannel = supabaseClient
+    .channel(`messages-${activeChat.id}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "messages",
+        filter: `chat_id=eq.${activeChat.id}`
+      },
+      () => loadMessages()
+    )
+    .subscribe();
+}
+
+async function openChat(chat) {
+  activeChat = chat;
+  setActiveTab("chatsTab");
+  $("chatListPanel").classList.remove("hidden");
+  $("chatPanel").classList.remove("hidden");
+  $("statusPanel").classList.add("hidden");
+  $("historyPanel").classList.add("hidden");
+  setMobileView("chat");
+  $("chatTitle").textContent = chat.name;
+  $("chatSubtitle").textContent = chatSubtitle(chat);
+
+  const canCopyInvite =
+    currentProfile?.role === "owner" &&
+    chat.kind === "private_friend" &&
+    chat.invite_code;
+  $("copyInviteBtn").classList.toggle("hidden", !canCopyInvite);
+
+  renderChatList();
+  await loadMessages();
+  subscribeToMessages();
+}
+
+function showChatPanel() {
+  setActiveTab("chatsTab");
+  $("chatListPanel").classList.remove("hidden");
+  $("chatPanel").classList.remove("hidden");
+  $("statusPanel").classList.add("hidden");
+  $("historyPanel").classList.add("hidden");
+  setMobileView("list");
+}
+
+async function showStatusPanel() {
+  setActiveTab("statusTab");
+  $("chatListPanel").classList.add("hidden");
+  $("chatPanel").classList.add("hidden");
+  $("statusPanel").classList.remove("hidden");
+  $("historyPanel").classList.add("hidden");
+  setMobileView("status");
+  await loadStatus();
+}
+
+async function showHistoryPanel() {
+  setActiveTab("historyTab");
+  $("chatListPanel").classList.add("hidden");
+  $("chatPanel").classList.add("hidden");
+  $("statusPanel").classList.add("hidden");
+  $("historyPanel").classList.remove("hidden");
+  setMobileView("history");
+  await loadHistory();
+}
+
+function isScheduledTask(task, today) {
+  return task.status === "not_started" &&
+    (task.task_date > today ||
+      (task.scheduled_start_at && new Date(task.scheduled_start_at) > new Date()));
+}
+
+function historyCardHtml(task, complications, actions, videos, today) {
+  const labels = {
+    not_started: "Aún no se ha hecho",
+    running: "Se está haciendo",
+    completed: "Se hizo",
+    error: "Error no resuelto"
+  };
+  const scheduled = isScheduledTask(task, today);
+  const cls = scheduled || task.status === "not_started" ? "opaque" : task.status;
+  const badge = scheduled ? "Programada" : (labels[task.status] || task.status);
+  const when = task.scheduled_start_at
+    ? `${formatDate(task.scheduled_start_at)} · ${formatTime(task.scheduled_start_at)}`
+    : formatDate(task.task_date);
+  const compHtml = complications.length ? `
+    <details class="detail-box">
+      <summary>Hubo complicaciones (${complications.length}) — tocar para ver detalle</summary>
+      <ul>${complications.map((item) => `<li><strong>${escapeHtml(item.title)}</strong>${item.resolved ? " · resuelta" : " · sin resolver"}${item.detail ? `<br>${escapeHtml(item.detail)}` : ""}</li>`).join("")}</ul>
+    </details>` : `<p class="muted">Sin complicaciones registradas.</p>`;
+  const actionsHtml = actions.length ? `
+    <section><h3>Likes y comentarios</h3><ul class="actions">
+      ${actions.map((a) => `<li><strong>${a.action_type === "like" ? "Like" : "Comentario"}:</strong> ${escapeHtml(a.video_title || "Video")}${a.channel_name ? ` — ${escapeHtml(a.channel_name)}` : ""}${a.video_url ? ` · <a href="${escapeHtml(a.video_url)}" target="_blank" rel="noopener">Ver video</a>` : ""}${a.comment_text ? `<br>“${escapeHtml(a.comment_text)}”` : ""}</li>`).join("")}
+    </ul></section>` : "";
+  const videosHtml = videos.length ? `
+    <section><h3>Videos vistos (${videos.length})</h3><ol class="history-videos">
+      ${videos.map((v) => `<li><strong>${escapeHtml(v.video_title)}</strong> — ${escapeHtml(v.channel_name)}</li>`).join("")}
+    </ol></section>` : "";
+  return `
+  <article class="task-card history-card ${cls}">
+    <div class="card-top">
+      <span class="badge">${escapeHtml(badge)}</span>
+      <span class="muted">${escapeHtml(when)}</span>
+    </div>
+    <h2>${escapeHtml(task.niche ? `Investigación: ${task.niche}` : "Tarea diaria de videos")}</h2>
+    <dl>
+      <div><dt>Programada</dt><dd>${task.scheduled_start_at ? `${formatDate(task.scheduled_start_at)} · ${formatTime(task.scheduled_start_at)}` : "—"}</dd></div>
+      <div><dt>Inicio</dt><dd>${formatTime(task.started_at)}</dd></div>
+      <div><dt>Final</dt><dd>${formatTime(task.finished_at)}</dd></div>
+      <div><dt>Duración</dt><dd>${formatDuration(task.duration_seconds)}</dd></div>
+      <div><dt>Cuenta de YouTube</dt><dd>${escapeHtml(task.youtube_account_email || "—")}</dd></div>
+    </dl>
+    ${task.summary ? `<p class="summary">${escapeHtml(task.summary)}</p>` : ""}
+    ${compHtml}${actionsHtml}${videosHtml}
+  </article>`;
+}
+
+async function loadHistory() {
+  const today = todayInSantoDomingo();
+  setText("historyMessage", "Cargando historial...");
+  const [tasksRes, compRes, actionsRes, videosRes] = await Promise.all([
+    supabaseClient.from("daily_task_cards").select("*")
+      .order("task_date", { ascending: false })
+      .order("created_at", { ascending: false }),
+    supabaseClient.from("task_complications").select("*").order("created_at", { ascending: true }),
+    supabaseClient.from("task_actions").select("*").order("created_at", { ascending: true }),
+    supabaseClient.from("watched_videos").select("*").order("watched_at", { ascending: true })
+  ]);
+  const error = tasksRes.error || compRes.error || actionsRes.error || videosRes.error;
+  if (error) {
+    setText("historyMessage", error.message);
+    $("historyList").innerHTML = "";
+    return;
+  }
+  setText("historyMessage", "");
+  const groupByTask = (rows) => {
+    const map = new Map();
+    (rows || []).forEach((row) => {
+      if (!map.has(row.task_id)) map.set(row.task_id, []);
+      map.get(row.task_id).push(row);
+    });
+    return map;
+  };
+  const compByTask = groupByTask(compRes.data);
+  const actionsByTask = groupByTask(actionsRes.data);
+  const videosByTask = groupByTask(videosRes.data);
+  const tasks = tasksRes.data || [];
+  const scheduled = tasks.filter((t) => isScheduledTask(t, today))
+    .sort((a, b) => String(a.scheduled_start_at || a.task_date).localeCompare(String(b.scheduled_start_at || b.task_date)));
+  const todays = tasks.filter((t) => !isScheduledTask(t, today) && t.task_date === today);
+  const past = tasks.filter((t) => !isScheduledTask(t, today) && t.task_date < today);
+  const section = (title, list) => list.length
+    ? `<h3 class="history-group-title">${title}</h3>` + list.map((t) =>
+        historyCardHtml(t, compByTask.get(t.id) || [], actionsByTask.get(t.id) || [], videosByTask.get(t.id) || [], today)).join("")
+    : "";
+  $("historyList").innerHTML =
+    section("Programados", scheduled) + section("Hoy", todays) + section("Días pasados", past) ||
+    `<p class="muted">Todavía no hay tarjetas en el historial.</p>`;
+}
+
+async function downloadWatchedTxt() {
+  setText("historyMessage", "Preparando la lista...");
+  const all = [];
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabaseClient
+      .from("watched_videos")
+      .select("task_date, niche, video_title, channel_name, watched_at")
+      .order("watched_at", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) return setText("historyMessage", error.message);
+    all.push(...data);
+    if (data.length < pageSize) break;
+  }
+  const lines = ["VIDEOS VISTOS — TÍTULO Y CANAL", `Total: ${all.length}`, ""];
+  let currentDate = "";
+  all.forEach((video, index) => {
+    if (video.task_date !== currentDate) {
+      currentDate = video.task_date;
+      lines.push(`== ${formatDate(currentDate)} ==`, "");
+    }
+    lines.push(`${index + 1}. Título: ${video.video_title}`);
+    lines.push(`   Canal: ${video.channel_name}`, "");
+  });
+  if (!all.length) lines.push("Todavía no hay videos vistos registrados.");
+  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "videos-vistos-titulo-y-canal.txt";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  setText("historyMessage", `Lista descargada: ${all.length} video(s).`);
+}
+
+async function loadStatus() {
+  const today = todayInSantoDomingo();
+  $("statusDate").textContent = today;
+
+  const { data: tasks, error } = await supabaseClient
+    .from("daily_task_cards")
+    .select("*")
+    .eq("task_date", today)
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  const card = $("taskCard");
+  if (error) {
+    card.className = "task-card error";
+    setText("taskBadge", "Error al cargar");
+    setText("taskSummary", error.message);
+    return;
+  }
+
+  const task = tasks?.[0];
+  if (!task) {
+    card.className = "task-card opaque";
+    setText("taskBadge", "Aún no se ha hecho");
+    setText("taskNiche", "");
+    setText("taskStart", "—");
+    setText("taskEnd", "—");
+    setText("taskDuration", "—");
+    setText("taskYoutube", "—");
+    setText("taskSummary", "Todavía no hay una tarea registrada para hoy.");
+    setText("complicationsSummary", "Sin complicaciones registradas");
+    $("complicationsList").innerHTML = "";
+    $("actionsList").innerHTML = "<li class='muted'>Sin likes ni comentarios registrados.</li>";
+    
+    return;
+  }
+
+  const labels = {
+    not_started: "Aún no se ha hecho",
+    running: "Se está haciendo",
+    completed: "Se hizo",
+    error: "Error no resuelto"
+  };
+
+  card.className = `task-card ${task.status === "not_started" ? "opaque" : task.status}`;
+  setText("taskBadge", labels[task.status] || task.status);
+  setText("taskNiche", task.niche ? `Nicho: ${task.niche}` : "");
+  setText("taskStart", formatTime(task.started_at));
+  setText("taskEnd", formatTime(task.finished_at));
+  setText("taskDuration", formatDuration(task.duration_seconds));
+  setText("taskYoutube", task.youtube_account_email || "—");
+  setText("taskSummary", task.summary || "");
+  
+
+  const [{ data: complications }, { data: actions }] = await Promise.all([
+    supabaseClient
+      .from("task_complications")
+      .select("*")
+      .eq("task_id", task.id)
+      .order("created_at", { ascending: true }),
+    supabaseClient
+      .from("task_actions")
+      .select("*")
+      .eq("task_id", task.id)
+      .order("created_at", { ascending: true })
+  ]);
+
+  const complicationCount = complications?.length || 0;
+  setText(
+    "complicationsSummary",
+    task.has_complications || complicationCount
+      ? `Hubo complicaciones (${complicationCount}) — tocar para ver detalle`
+      : "Sin complicaciones registradas"
+  );
+  $("complicationsList").innerHTML = (complications || []).map((item) => `
+    <li>
+      <strong>${escapeHtml(item.title)}</strong>
+      ${item.resolved ? " · resuelta" : " · sin resolver"}
+      ${item.detail ? `<br>${escapeHtml(item.detail)}` : ""}
+    </li>
+  `).join("");
+
+  $("actionsList").innerHTML = (actions || []).map((action) => {
+    const label = action.action_type === "like" ? "Like" : "Comentario";
+    const title = action.video_title || "Video";
+    const channel = action.channel_name ? ` — ${action.channel_name}` : "";
+    const link = action.video_url
+      ? ` · <a href="${escapeHtml(action.video_url)}" target="_blank" rel="noopener">Ver video</a>`
+      : "";
+    const comment = action.comment_text
+      ? `<br>“${escapeHtml(action.comment_text)}”`
+      : "";
+    return `<li><strong>${label}:</strong> ${escapeHtml(title)}${escapeHtml(channel)}${link}${comment}</li>`;
+  }).join("") || "<li class='muted'>Sin likes ni comentarios registrados.</li>";
+}
+
+function subscribeToStatus() {
+  if (statusChannel) supabaseClient.removeChannel(statusChannel);
+  statusChannel = supabaseClient
+    .channel("daily-status")
+    .on("postgres_changes", { event: "*", schema: "public", table: "daily_tasks" }, () => { if (!$("statusPanel").classList.contains("hidden")) loadStatus(); if (!$("historyPanel").classList.contains("hidden")) loadHistory(); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "task_actions" }, () => { if (!$("statusPanel").classList.contains("hidden")) loadStatus(); if (!$("historyPanel").classList.contains("hidden")) loadHistory(); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "task_complications" }, () => { if (!$("statusPanel").classList.contains("hidden")) loadStatus(); if (!$("historyPanel").classList.contains("hidden")) loadHistory(); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "watched_videos" }, () => { if (!$("historyPanel").classList.contains("hidden")) loadHistory(); })
+    .subscribe();
+}
+
+async function enterApp(user) {
+  currentUser = user;
+  authView.classList.add("hidden");
+  appView.classList.remove("hidden");
+  await ensureProfile();
+  await loadProfileNames();
+  chats = await fetchChats($("chatSearch")?.value || "");
+  renderChatList();
+  subscribeToStatus();
+
+  const first =
+    chats.find((chat) => chat.slug === "instrucciones-diarias") || chats[0];
+  if (mobileQuery.matches) {
+    setMobileView("list");
+    if (first) {
+      activeChat = first;
+      $("chatTitle").textContent = first.name;
+      $("chatSubtitle").textContent = chatSubtitle(first);
+      renderChatList();
+    }
+  } else if (first) {
+    await openChat(first);
+  }
+}
+
+async function init() {
+  if (!configured) return;
+  const { data } = await supabaseClient.auth.getSession();
+  if (data.session?.user) await enterApp(data.session.user);
+
+  supabaseClient.auth.onAuthStateChange(async (_event, session) => {
+    if (session?.user && session.user.id !== currentUser?.id) {
+      await enterApp(session.user);
+    }
+    if (!session) {
+      currentUser = null;
+      appView.classList.add("hidden");
+      authView.classList.remove("hidden");
+    }
+  });
+}
+
+$("loginBtn").addEventListener("click", async () => {
+  if (!configured) return setText("authMessage", "Primero conecta Supabase en config.js.");
+  const { error } = await supabaseClient.auth.signInWithPassword({
+    email: $("email").value.trim(),
+    password: $("password").value
+  });
+  setText("authMessage", error ? error.message : "Entrando...");
+});
+
+$("signupBtn").addEventListener("click", async () => {
+  if (!configured) return setText("authMessage", "Primero conecta Supabase en config.js.");
+  const { error } = await supabaseClient.auth.signUp({
+    email: $("email").value.trim(),
+    password: $("password").value
+  });
+  setText(
+    "authMessage",
+    error ? error.message : "Cuenta creada. Revisa tu correo si Supabase pide confirmación y luego entra."
+  );
+});
+
+$("logoutBtn").addEventListener("click", async () => {
+  await supabaseClient.auth.signOut();
+});
+
+$("chatSearch").addEventListener("input", () => {
+  clearTimeout(chatSearchTimer);
+  const seq = ++chatSearchSeq;
+  chatSearchTimer = setTimeout(async () => {
+    try {
+      const found = await fetchChats($("chatSearch").value);
+      if (seq !== chatSearchSeq) return;
+      chats = found;
+      renderChatList();
+    } catch (error) {
+      if (seq === chatSearchSeq) setText("toolMessage", error.message);
+    }
+  }, 260);
+});
+$("backToChatsBtn").addEventListener("click", showChatPanel);
+$("backFromStatusBtn").addEventListener("click", showChatPanel);
+$("backFromHistoryBtn").addEventListener("click", showStatusPanel);
+$("openChatBtn").addEventListener("click", async () => {
+  const privateChat = chats.find((chat) => chat.slug === "chat1");
+  if (privateChat) await openChat(privateChat);
+});
+$("downloadTxtBtn").addEventListener("click", downloadWatchedTxt);
+
+function autoGrowComposer() {
+  const input = $("messageInput");
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 132)}px`;
+}
+$("messageInput").addEventListener("input", autoGrowComposer);
+$("messageInput").addEventListener("focus", () => {
+  setTimeout(() => { $("messages").scrollTop = $("messages").scrollHeight; }, 250);
+});
+$("messageInput").addEventListener("keydown", (event) => {
+  // En computadora Enter envía; en móvil Enter hace salto de línea.
+  if (event.key === "Enter" && !event.shiftKey && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    event.preventDefault();
+    $("composer").requestSubmit();
+  }
+});
+$("chatsTab").addEventListener("click", showChatPanel);
+$("statusTab").addEventListener("click", showStatusPanel);
+$("historyTab").addEventListener("click", showHistoryPanel);
+$("refreshStatusBtn").addEventListener("click", loadStatus);
+
+$("taskCard").addEventListener("click", async (event) => {
+  if (event.target.closest("a, details, button")) return;
+  await showHistoryPanel();
+});
+
+$("composer").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!activeChat || !currentUser) return;
+  const body = $("messageInput").value.trim();
+  if (!body) return;
+
+  const wakesAgent = ["instrucciones-diarias", "chat1"].includes(activeChat.slug);
+  const { error } = await supabaseClient.from("messages").insert({
+    chat_id: activeChat.id,
+    sender_user_id: currentUser.id,
+    sender_type: "user",
+    message_type: activeChat.kind === "instruction_group" ? "instruction" : "text",
+    body,
+    status: wakesAgent ? "queued" : "read"
+  });
+
+  if (error) {
+    alert(error.message);
+    return;
+  }
+  $("messageInput").value = "";
+  autoGrowComposer();
+  await loadMessages();
+});
+
+$("claimBtn").addEventListener("click", async () => {
+  const code = $("claimCode").value.trim();
+  if (!code) return setText("toolMessage", "Escribe el código de propietario.");
+  const { error } = await supabaseClient.rpc("claim_owner", {
+    p_claim_code: code,
+    p_display_name: $("displayName").value.trim() || "Jason"
+  });
+  if (error) return setText("toolMessage", error.message);
+  setText("toolMessage", "Cuenta reclamada como propietario.");
+  await ensureProfile();
+  chats = await fetchChats($("chatSearch")?.value || "");
+  renderChatList();
+  if (!$("statusPanel").classList.contains("hidden")) await loadStatus();
+});
+
+$("joinBtn").addEventListener("click", async () => {
+  const code = $("inviteCode").value.trim();
+  if (!code) return setText("toolMessage", "Escribe el código de invitación.");
+  const { data, error } = await supabaseClient.rpc("join_chat_by_invite", {
+    p_invite_code: code,
+    p_display_name: $("displayName").value.trim() || "Amigo"
+  });
+  if (error) return setText("toolMessage", error.message);
+  setText("toolMessage", `Entraste a ${data.name}.`);
+  chats = await fetchChats($("chatSearch")?.value || "");
+  renderChatList();
+  const chat = chats.find((c) => c.id === data.chat_id);
+  if (chat) await openChat(chat);
+});
+
+$("copyInviteBtn").addEventListener("click", async () => {
+  if (!activeChat?.invite_code) return;
+  await navigator.clipboard.writeText(activeChat.invite_code);
+  $("copyInviteBtn").textContent = "Copiado";
+  setTimeout(() => $("copyInviteBtn").textContent = "Copiar invitación", 1400);
+});
+
+init().catch((error) => setText("authMessage", error.message));
