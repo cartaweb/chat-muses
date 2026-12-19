@@ -18,6 +18,8 @@ let statusChannel = null;
 let profileNames = new Map();
 let chatSearchTimer = null;
 let chatSearchSeq = 0;
+let replyTo = null;
+let messagesById = new Map();
 const mobileQuery = window.matchMedia("(max-width: 760px)");
 
 function setMobileView(view) {
@@ -212,19 +214,129 @@ function renderChatList() {
   });
 }
 
+function senderName(message) {
+  if (message.sender_type === "agent") return "jeygit";
+  const mine = message.sender_user_id === currentUser?.id;
+  return profileNames.get(message.sender_user_id) || (mine ? "Tú" : "Usuario");
+}
+
+function formatMsgTime(value) {
+  if (!value) return "";
+  return new Intl.DateTimeFormat("es-DO", {
+    timeZone: "America/Santo_Domingo",
+    hour: "numeric",
+    minute: "2-digit"
+  }).format(new Date(value));
+}
+
+function ticksHtml(message, mine) {
+  if (!mine) return "";
+  if (message.status === "error") return ` <span class="ticks error">!</span>`;
+  if (message.status === "done" || message.status === "read")
+    return ` <span class="ticks read">✓✓</span>`;
+  if (message.status === "processing") return ` <span class="ticks">✓✓</span>`;
+  return ` <span class="ticks">✓</span>`;
+}
+
+function quoteHtml(message) {
+  const reply = message.metadata?.reply;
+  if (!reply) return "";
+  return `
+    <div class="quote" data-quote-id="${escapeHtml(reply.reply_to_id ?? "")}">
+      <strong>${escapeHtml(reply.reply_to_sender || "Mensaje")}</strong>
+      <span>${escapeHtml(reply.reply_to_body || "")}</span>
+    </div>`;
+}
+
 function messageHtml(message) {
   const mine = message.sender_user_id === currentUser?.id;
-  const sender = message.sender_type === "agent"
-    ? "jeygit"
-    : profileNames.get(message.sender_user_id) || (mine ? "Tú" : "Usuario");
-  const status = message.status ? ` · ${message.status}` : "";
+  const showName = activeChat?.kind === "instruction_group" && !mine;
   return `
-    <article class="bubble ${mine ? "mine" : ""} ${message.sender_type === "agent" ? "agent" : ""}">
-      <strong>${escapeHtml(sender)}</strong><br>
-      ${escapeHtml(message.body)}
-      <span class="meta">${formatTime(message.created_at)}${escapeHtml(status)}</span>
+    <article class="bubble ${mine ? "mine" : ""} ${message.sender_type === "agent" ? "agent" : ""}"
+             data-message-id="${message.id}" tabindex="0"
+             aria-label="Mensaje de ${escapeHtml(senderName(message))}. Desliza o pulsa Responder para citarlo.">
+      ${showName ? `<strong class="sender-name">${escapeHtml(senderName(message))}</strong>` : ""}
+      ${quoteHtml(message)}
+      <span class="bubble-text">${escapeHtml(message.body)}</span>
+      <span class="meta">${formatMsgTime(message.created_at)}${ticksHtml(message, mine)}</span>
+      <button class="reply-btn" type="button" data-reply-id="${message.id}" aria-label="Responder citando este mensaje">↩</button>
     </article>
   `;
+}
+
+function dateLabel(value) {
+  const key = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Santo_Domingo", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date(value));
+  const today = todayInSantoDomingo();
+  const yesterday = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Santo_Domingo", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date(Date.now() - 86400000));
+  if (key === today) return "Hoy";
+  if (key === yesterday) return "Ayer";
+  return new Intl.DateTimeFormat("es-DO", {
+    timeZone: "America/Santo_Domingo", day: "numeric", month: "long", year: "numeric"
+  }).format(new Date(value));
+}
+
+function setReply(message) {
+  replyTo = message || null;
+  const bar = $("replyBar");
+  if (!replyTo) {
+    bar.classList.add("hidden");
+    return;
+  }
+  $("replySender").textContent = senderName(replyTo);
+  $("replyBody").textContent = replyTo.body;
+  bar.classList.remove("hidden");
+  $("messageInput").focus();
+}
+
+function bindMessageGestures() {
+  document.querySelectorAll(".bubble[data-message-id]").forEach((bubble) => {
+    const message = messagesById.get(Number(bubble.dataset.messageId));
+    if (!message) return;
+    bubble.querySelector(".reply-btn")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setReply(message);
+    });
+    bubble.addEventListener("dblclick", () => setReply(message));
+    bubble.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      setReply(message);
+    });
+    // Deslizar a la derecha para citar, como en WhatsApp.
+    let startX = null;
+    let startY = null;
+    bubble.addEventListener("touchstart", (event) => {
+      startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+    }, { passive: true });
+    bubble.addEventListener("touchmove", (event) => {
+      if (startX === null) return;
+      const dx = event.touches[0].clientX - startX;
+      const dy = Math.abs(event.touches[0].clientY - startY);
+      if (dx > 0 && dy < 40) {
+        bubble.style.transform = `translateX(${Math.min(dx, 72)}px)`;
+      }
+    }, { passive: true });
+    bubble.addEventListener("touchend", (event) => {
+      const dx = startX === null ? 0 : event.changedTouches[0].clientX - startX;
+      bubble.style.transform = "";
+      startX = null;
+      startY = null;
+      if (dx > 56) setReply(message);
+    });
+    bubble.querySelector(".quote")?.addEventListener("click", (event) => {
+      const target = document.querySelector(
+        `.bubble[data-message-id="${event.currentTarget.dataset.quoteId}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.classList.add("flash");
+        setTimeout(() => target.classList.remove("flash"), 1200);
+      }
+    });
+  });
 }
 
 async function loadMessages() {
@@ -242,8 +354,20 @@ async function loadMessages() {
   }
 
   const ordered = [...data].reverse();
-  $("messages").innerHTML = ordered.map(messageHtml).join("") ||
+  messagesById = new Map(ordered.map((m) => [m.id, m]));
+  let lastLabel = "";
+  const parts = [];
+  for (const message of ordered) {
+    const label = dateLabel(message.created_at);
+    if (label !== lastLabel) {
+      parts.push(`<div class="date-chip">${escapeHtml(label)}</div>`);
+      lastLabel = label;
+    }
+    parts.push(messageHtml(message));
+  }
+  $("messages").innerHTML = parts.join("") ||
     `<p class="muted">Todavía no hay mensajes en este chat.</p>`;
+  bindMessageGestures();
   $("messages").scrollTop = $("messages").scrollHeight;
 }
 
@@ -276,6 +400,8 @@ async function openChat(chat) {
   setMobileView("chat");
   $("chatTitle").textContent = chat.name;
   $("chatSubtitle").textContent = chatSubtitle(chat);
+  $("chatAvatar").textContent = (chat.name || "?").trim().charAt(0).toUpperCase();
+  setReply(null);
 
   const canCopyInvite =
     currentProfile?.role === "owner" &&
@@ -605,6 +731,8 @@ $("loginBtn").addEventListener("click", async () => {
   setText("authMessage", error ? error.message : "Entrando...");
 });
 
+$("replyCancelBtn").addEventListener("click", () => setReply(null));
+
 $("logoutBtn").addEventListener("click", async () => {
   await supabaseClient.auth.signOut();
 });
@@ -671,7 +799,14 @@ $("composer").addEventListener("submit", async (event) => {
     sender_type: "user",
     message_type: activeChat.kind === "instruction_group" ? "instruction" : "text",
     body,
-    status: wakesAgent ? "queued" : "read"
+    status: wakesAgent ? "queued" : "read",
+    metadata: replyTo ? {
+      reply: {
+        reply_to_id: replyTo.id,
+        reply_to_sender: senderName(replyTo),
+        reply_to_body: String(replyTo.body || "").slice(0, 300)
+      }
+    } : {}
   });
 
   if (error) {
@@ -679,6 +814,7 @@ $("composer").addEventListener("submit", async (event) => {
     return;
   }
   $("messageInput").value = "";
+  setReply(null);
   autoGrowComposer();
   await loadMessages();
 });

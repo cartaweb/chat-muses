@@ -79,6 +79,7 @@
     <section id="chatPanel" class="chat-panel">
       <header class="chat-head">
         <button id="backToChatsBtn" class="back-btn" type="button" aria-label="Volver a los chats">‹</button>
+        <div id="chatAvatar" class="chat-avatar" aria-hidden="true">?</div>
         <div class="head-text">
           <strong id="chatTitle">Selecciona un chat</strong>
           <small id="chatSubtitle"></small>
@@ -86,10 +87,19 @@
         <button id="copyInviteBtn" class="ghost hidden">Copiar invitación</button>
       </header>
       <div id="messages" class="messages"></div>
-      <form id="composer" class="composer">
-        <textarea id="messageInput" rows="1" enterkeyhint="send" placeholder="Escribe un mensaje" aria-label="Escribe un mensaje"></textarea>
-        <button class="primary send-btn" type="submit" aria-label="Enviar mensaje">➤</button>
-      </form>
+      <div class="composer-wrap">
+        <div id="replyBar" class="reply-bar hidden">
+          <div class="reply-bar-text">
+            <strong id="replySender"></strong>
+            <span id="replyBody"></span>
+          </div>
+          <button id="replyCancelBtn" class="reply-cancel" type="button" aria-label="Cancelar cita">✕</button>
+        </div>
+        <form id="composer" class="composer">
+          <textarea id="messageInput" rows="1" enterkeyhint="send" placeholder="Mensaje" aria-label="Escribe un mensaje"></textarea>
+          <button class="primary send-btn" type="submit" aria-label="Enviar mensaje">➤</button>
+        </form>
+      </div>
     </section>
 
     <section id="statusPanel" class="status-panel hidden">
