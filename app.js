@@ -20,6 +20,8 @@ let chatSearchTimer = null;
 let chatSearchSeq = 0;
 let replyTo = null;
 let messagesById = new Map();
+let chatPreviews = new Map();
+let previewChannel = null;
 const mobileQuery = window.matchMedia("(max-width: 760px)");
 
 function setMobileView(view) {
@@ -201,18 +203,57 @@ function chatSubtitle(chat) {
   return "Chat privado";
 }
 
+function previewText(chat) {
+  const preview = chatPreviews.get(chat.id);
+  if (!preview?.last_body) return chatSubtitle(chat);
+  const clean = String(preview.last_body).replace(/\s+/g, " ").trim();
+  const first40 = clean.slice(0, 40) + (clean.length > 40 ? "…" : "");
+  return preview.last_sender_user_id === currentUser?.id ? `Tú: ${first40}` : first40;
+}
+
+async function loadPreviews() {
+  const { data, error } = await supabaseClient.rpc("chat_previews");
+  if (error || !data) return;
+  chatPreviews = new Map(data.map((row) => [row.chat_id, row]));
+  renderChatList();
+}
+
+function subscribeToPreviews() {
+  if (previewChannel) supabaseClient.removeChannel(previewChannel);
+  previewChannel = supabaseClient
+    .channel("chat-previews")
+    .on("postgres_changes",
+      { event: "INSERT", schema: "public", table: "messages" },
+      async (payload) => {
+        // Si estoy dentro de ese chat, queda leído al momento.
+        if (activeChat?.id === payload.new.chat_id &&
+            !document.body.classList.contains("mobile-list")) {
+          await supabaseClient.rpc("mark_chat_read", { p_chat_id: activeChat.id });
+        }
+        await loadPreviews();
+      })
+    .subscribe();
+}
+
 function renderChatList() {
   const filtered = chats.slice(0, 60);
-  $("chatList").innerHTML = filtered.map((chat) => `
+  $("chatList").innerHTML = filtered.map((chat) => {
+    const preview = chatPreviews.get(chat.id);
+    const unread = Number(preview?.unread_count || 0);
+    return `
     <button class="chat-item ${activeChat?.id === chat.id ? "active" : ""}"
             data-chat-id="${chat.id}"
             data-initial="${escapeHtml((chat.name || "?").trim().charAt(0).toUpperCase())}">
-      <span>
+      <span class="chat-item-text">
         <strong>${escapeHtml(chat.name)}</strong>
-        <small>${escapeHtml(chatSubtitle(chat))}</small>
+        <small class="${unread ? "unread-text" : ""}">${escapeHtml(previewText(chat))}</small>
       </span>
-    </button>
-  `).join("") || `<p class="muted" style="padding:1rem">No hay chats visibles.</p>`;
+      <span class="chat-item-side">
+        ${preview?.last_at ? `<small class="chat-item-time ${unread ? "unread-time" : ""}">${formatMsgTime(preview.last_at)}</small>` : ""}
+        ${unread ? `<span class="unread-badge">${unread}</span>` : ""}
+      </span>
+    </button>`;
+  }).join("") || `<p class="muted" style="padding:1rem">No hay chats visibles.</p>`;
 
   document.querySelectorAll(".chat-item").forEach((button) => {
     button.addEventListener("click", () => {
@@ -420,6 +461,8 @@ async function openChat(chat) {
   renderChatList();
   await loadMessages();
   subscribeToMessages();
+  await supabaseClient.rpc("mark_chat_read", { p_chat_id: chat.id });
+  await loadPreviews();
 }
 
 function showChatPanel() {
@@ -696,6 +739,8 @@ async function enterApp(user) {
   await loadProfileNames();
   chats = await fetchChats($("chatSearch")?.value || "");
   renderChatList();
+  await loadPreviews();
+  subscribeToPreviews();
   subscribeToStatus();
 
   const first =
@@ -825,6 +870,7 @@ $("composer").addEventListener("submit", async (event) => {
   setReply(null);
   autoGrowComposer();
   await loadMessages();
+  await loadPreviews();
 });
 
 $("claimBtn").addEventListener("click", async () => {
