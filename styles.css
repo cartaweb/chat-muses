@@ -611,3 +611,14 @@ a { color: #53bdeb; }
 .composer textarea { min-height: 46px; padding: .68rem 1rem; }
 .send-btn { width: 46px; height: 46px; min-height: 46px; }
 .composer { grid-template-columns: minmax(0, 1fr) 46px; }
+
+/* ---------- Sin espacios fantasma en burbujas ---------- */
+/* La plantilla HTML trae saltos de línea entre elementos; con pre-wrap
+   se veían como líneas vacías dentro de la burbuja. Solo el texto del
+   mensaje conserva sus saltos. */
+.bubble { white-space: normal; }
+.bubble-text { white-space: pre-wrap; }
+.quote { margin: 0 0 .3rem; padding: .3rem .5rem; }
+.quote strong { line-height: 1.25; }
+.quote span { line-height: 1.3; }
+.bubble .meta { margin-top: .3rem; }
