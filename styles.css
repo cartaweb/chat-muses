@@ -676,3 +676,35 @@ a { color: #53bdeb; }
 .tools .message { margin: 0; min-height: 0; }
 .tools .message:empty { display: none; }
 .typing-text { color: #00a884 !important; font-style: italic; }
+
+/* ---------- Tarjeta de estado compacta (un cuarto) ---------- */
+.status-wrap { padding: .6rem calc(.6rem + var(--safe-right)) calc(.6rem + var(--safe-bottom)) calc(.6rem + var(--safe-left)); }
+.task-card {
+  padding: .7rem .8rem;
+  border-radius: 16px;
+  font-size: .86rem;
+  line-height: 1.35;
+}
+.task-card h2 { font-size: 1.05rem; margin: .4rem 0; }
+.task-card h3 { font-size: .92rem; margin: .5rem 0 .25rem; }
+.badge { padding: .22rem .55rem; font-size: .8rem; }
+.task-card dl {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .35rem .8rem;
+  margin: .4rem 0;
+}
+.task-card dt { font-size: .74rem; }
+.task-card dd { margin: .05rem 0 0; font-size: .86rem; }
+.summary { margin: .35rem 0; line-height: 1.4; }
+.detail-box { padding: .4rem .6rem; margin: .45rem 0; border-radius: 10px; }
+.detail-box summary { min-height: 30px; }
+.actions { margin: .2rem 0; padding-left: 1.05rem; }
+.actions li { margin: .2rem 0; line-height: 1.35; }
+#opaqueHint { margin: .35rem 0 0; font-size: .8rem; }
+.history-list { gap: .55rem; padding-top: .55rem; }
+.history-card h2 { margin: .35rem 0; }
+.history-videos { margin: .25rem 0; padding-left: 1.05rem; }
+.history-videos li { margin: .2rem 0; line-height: 1.35; }
+@media (max-width: 430px) {
+  .task-card dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
