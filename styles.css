@@ -708,3 +708,15 @@ a { color: #53bdeb; }
 @media (max-width: 430px) {
   .task-card dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+/* ---------- Estado: una tarjeta por agente ---------- */
+.status-wrap { display: grid; align-content: start; gap: .55rem; }
+.agent-badge {
+  padding: .22rem .55rem;
+  border-radius: 999px;
+  background: #005c4b;
+  color: #d9fdd3;
+  font-size: .8rem;
+  font-weight: 800;
+}

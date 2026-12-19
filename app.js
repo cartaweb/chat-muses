@@ -535,6 +535,7 @@ function historyCardHtml(task, complications, actions, videos, today) {
   <article class="task-card history-card ${cls}">
     <div class="card-top">
       <span class="badge">${escapeHtml(badge)}</span>
+      <span class="agent-badge">${escapeHtml(task.agent_chat || "chat1")}</span>
       <span class="muted">${escapeHtml(when)}</span>
     </div>
     <h2>${escapeHtml(task.niche ? `Investigación: ${task.niche}` : "Tarea diaria de videos")}</h2>
@@ -633,96 +634,62 @@ async function downloadWatchedTxt() {
 async function loadStatus() {
   const today = todayInSantoDomingo();
   $("statusDate").textContent = today;
+  const wrap = $("statusWrap");
 
-  const { data: tasks, error } = await supabaseClient
-    .from("daily_task_cards")
-    .select("*")
-    .eq("task_date", today)
-    .order("created_at", { ascending: false })
-    .limit(1);
-
-  const card = $("taskCard");
-  if (error) {
-    card.className = "task-card error";
-    setText("taskBadge", "Error al cargar");
-    setText("taskSummary", error.message);
-    return;
-  }
-
-  const task = tasks?.[0];
-  if (!task) {
-    card.className = "task-card opaque";
-    setText("taskBadge", "Aún no se ha hecho");
-    setText("taskNiche", "");
-    setText("taskStart", "—");
-    setText("taskEnd", "—");
-    setText("taskDuration", "—");
-    setText("taskYoutube", "—");
-    setText("taskSummary", "Todavía no hay una tarea registrada para hoy.");
-    setText("complicationsSummary", "Sin complicaciones registradas");
-    $("complicationsList").innerHTML = "";
-    $("actionsList").innerHTML = "<li class='muted'>Sin likes ni comentarios registrados.</li>";
-    
-    return;
-  }
-
-  const labels = {
-    not_started: "Aún no se ha hecho",
-    running: "Se está haciendo",
-    completed: "Se hizo",
-    error: "Error no resuelto"
-  };
-
-  card.className = `task-card ${task.status === "not_started" ? "opaque" : task.status}`;
-  setText("taskBadge", labels[task.status] || task.status);
-  setText("taskNiche", task.niche ? `Nicho: ${task.niche}` : "");
-  setText("taskStart", formatTime(task.started_at));
-  setText("taskEnd", formatTime(task.finished_at));
-  setText("taskDuration", formatDuration(task.duration_seconds));
-  setText("taskYoutube", task.youtube_account_email || "—");
-  setText("taskSummary", task.summary || "");
-  
-
-  const [{ data: complications }, { data: actions }] = await Promise.all([
-    supabaseClient
-      .from("task_complications")
-      .select("*")
-      .eq("task_id", task.id)
-      .order("created_at", { ascending: true }),
-    supabaseClient
-      .from("task_actions")
-      .select("*")
-      .eq("task_id", task.id)
-      .order("created_at", { ascending: true })
+  const [tasksRes, compRes, actionsRes, videosRes] = await Promise.all([
+    supabaseClient.from("daily_task_cards").select("*")
+      .eq("task_date", today)
+      .order("agent_chat", { ascending: true })
+      .order("created_at", { ascending: false }),
+    supabaseClient.from("task_complications").select("*").order("created_at", { ascending: true }),
+    supabaseClient.from("task_actions").select("*").order("created_at", { ascending: true }),
+    supabaseClient.from("watched_videos").select("*").order("watched_at", { ascending: true })
   ]);
-
-  const complicationCount = complications?.length || 0;
-  setText(
-    "complicationsSummary",
-    task.has_complications || complicationCount
-      ? `Hubo complicaciones (${complicationCount}) — tocar para ver detalle`
-      : "Sin complicaciones registradas"
-  );
-  $("complicationsList").innerHTML = (complications || []).map((item) => `
-    <li>
-      <strong>${escapeHtml(item.title)}</strong>
-      ${item.resolved ? " · resuelta" : " · sin resolver"}
-      ${item.detail ? `<br>${escapeHtml(item.detail)}` : ""}
-    </li>
-  `).join("");
-
-  $("actionsList").innerHTML = (actions || []).map((action) => {
-    const label = action.action_type === "like" ? "Like" : "Comentario";
-    const title = action.video_title || "Video";
-    const channel = action.channel_name ? ` — ${action.channel_name}` : "";
-    const link = action.video_url
-      ? ` · <a href="${escapeHtml(action.video_url)}" target="_blank" rel="noopener">Ver video</a>`
-      : "";
-    const comment = action.comment_text
-      ? `<br>“${escapeHtml(action.comment_text)}”`
-      : "";
-    return `<li><strong>${label}:</strong> ${escapeHtml(title)}${escapeHtml(channel)}${link}${comment}</li>`;
-  }).join("") || "<li class='muted'>Sin likes ni comentarios registrados.</li>";
+  const error = tasksRes.error || compRes.error || actionsRes.error || videosRes.error;
+  if (error) {
+    wrap.innerHTML = `<article class="task-card error"><p class="summary">${escapeHtml(error.message)}</p></article>`;
+    return;
+  }
+  const groupByTask = (rows) => {
+    const map = new Map();
+    (rows || []).forEach((row) => {
+      if (!map.has(row.task_id)) map.set(row.task_id, []);
+      map.get(row.task_id).push(row);
+    });
+    return map;
+  };
+  const compByTask = groupByTask(compRes.data);
+  const actionsByTask = groupByTask(actionsRes.data);
+  const videosByTask = groupByTask(videosRes.data);
+  // Una tarjeta de hoy por agente (chat1, chat2, ...): la más reciente de cada uno.
+  const byAgent = new Map();
+  (tasksRes.data || []).forEach((task) => {
+    const agent = task.agent_chat || "chat1";
+    if (!byAgent.has(agent)) byAgent.set(agent, task);
+  });
+  const agents = [...byAgent.keys()].sort();
+  if (!agents.length) {
+    wrap.innerHTML = `
+      <article class="task-card opaque status-card">
+        <div class="card-top"><span class="badge">Aún no se ha hecho</span></div>
+        <h2>Tarea diaria de videos</h2>
+        <p class="summary">Todavía no hay una tarea registrada para hoy.</p>
+        <p class="muted" style="font-size:.8rem;margin:.35rem 0 0">Toca esta tarjeta para ver el historial de todos los días.</p>
+      </article>`;
+  } else {
+    wrap.innerHTML = agents.map((agent) => {
+      const task = byAgent.get(agent);
+      return historyCardHtml(task, compByTask.get(task.id) || [],
+        actionsByTask.get(task.id) || [], videosByTask.get(task.id) || [], today)
+        .replace('class="task-card history-card', 'class="task-card history-card status-card');
+    }).join("");
+  }
+  wrap.querySelectorAll(".status-card").forEach((card) => {
+    card.addEventListener("click", (event) => {
+      if (event.target.closest("a, details, button")) return;
+      showHistoryPanel();
+    });
+  });
 }
 
 function subscribeToStatus() {
@@ -839,10 +806,6 @@ $("statusTab").addEventListener("click", showStatusPanel);
 $("historyTab").addEventListener("click", showHistoryPanel);
 $("refreshStatusBtn").addEventListener("click", loadStatus);
 
-$("taskCard").addEventListener("click", async (event) => {
-  if (event.target.closest("a, details, button")) return;
-  await showHistoryPanel();
-});
 
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
