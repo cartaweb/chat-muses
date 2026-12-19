@@ -605,18 +605,6 @@ $("loginBtn").addEventListener("click", async () => {
   setText("authMessage", error ? error.message : "Entrando...");
 });
 
-$("signupBtn").addEventListener("click", async () => {
-  if (!configured) return setText("authMessage", "Primero conecta Supabase en config.js.");
-  const { error } = await supabaseClient.auth.signUp({
-    email: $("email").value.trim(),
-    password: $("password").value
-  });
-  setText(
-    "authMessage",
-    error ? error.message : "Cuenta creada. Revisa tu correo si Supabase pide confirmación y luego entra."
-  );
-});
-
 $("logoutBtn").addEventListener("click", async () => {
   await supabaseClient.auth.signOut();
 });
