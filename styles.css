@@ -666,3 +666,13 @@ a { color: #53bdeb; }
   color: var(--muted);
 }
 .tools details { gap: .45rem; }
+
+/* ---------- Pie pegado al borde, sin espacio muerto ---------- */
+.tools {
+  padding: .15rem calc(.8rem + var(--safe-right)) calc(.15rem + var(--safe-bottom)) calc(.8rem + var(--safe-left));
+  gap: 0;
+}
+.tools summary { min-height: 30px; }
+.tools .message { margin: 0; min-height: 0; }
+.tools .message:empty { display: none; }
+.typing-text { color: #00a884 !important; font-style: italic; }

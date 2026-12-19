@@ -206,6 +206,11 @@ function chatSubtitle(chat) {
 function previewText(chat) {
   const preview = chatPreviews.get(chat.id);
   if (!preview?.last_body) return chatSubtitle(chat);
+  if (["queued", "processing"].includes(preview.last_status) &&
+      preview.last_sender_user_id === currentUser?.id &&
+      ["chat1", "instrucciones-diarias"].includes(chat.slug)) {
+    return "jeygit está escribiendo…";
+  }
   const clean = String(preview.last_body).replace(/\s+/g, " ").trim();
   const first40 = clean.slice(0, 40) + (clean.length > 40 ? "…" : "");
   return preview.last_sender_user_id === currentUser?.id ? `Tú: ${first40}` : first40;
@@ -223,7 +228,7 @@ function subscribeToPreviews() {
   previewChannel = supabaseClient
     .channel("chat-previews")
     .on("postgres_changes",
-      { event: "INSERT", schema: "public", table: "messages" },
+      { event: "*", schema: "public", table: "messages" },
       async (payload) => {
         // Si estoy dentro de ese chat, queda leído al momento.
         if (activeChat?.id === payload.new.chat_id &&
@@ -246,7 +251,7 @@ function renderChatList() {
             data-initial="${escapeHtml((chat.name || "?").trim().charAt(0).toUpperCase())}">
       <span class="chat-item-text">
         <strong>${escapeHtml(chat.name)}</strong>
-        <small class="${unread ? "unread-text" : ""}">${escapeHtml(previewText(chat))}</small>
+        <small class="${previewText(chat).startsWith("jeygit está") ? "typing-text" : unread ? "unread-text" : ""}">${escapeHtml(previewText(chat))}</small>
       </span>
       <span class="chat-item-side">
         ${preview?.last_at ? `<small class="chat-item-time ${unread ? "unread-time" : ""}">${formatMsgTime(preview.last_at)}</small>` : ""}
