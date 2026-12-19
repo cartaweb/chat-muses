@@ -29,11 +29,19 @@ function setMobileView(view) {
 setMobileView("list");
 
 function syncAppHeight() {
-  const height = window.visualViewport?.height || window.innerHeight;
+  // iOS desplaza la vista al abrir el teclado: la app se fija a la zona
+  // visible real (altura + desplazamiento) para que la caja de escribir
+  // quede justo encima del teclado y no arriba.
+  const vv = window.visualViewport;
+  const height = vv?.height || window.innerHeight;
+  const top = vv?.offsetTop || 0;
   document.documentElement.style.setProperty("--app-height", `${Math.round(height)}px`);
+  document.documentElement.style.setProperty("--app-top", `${Math.round(top)}px`);
+  if (window.scrollY) window.scrollTo(0, 0);
 }
 syncAppHeight();
 window.visualViewport?.addEventListener("resize", syncAppHeight);
+window.visualViewport?.addEventListener("scroll", syncAppHeight);
 window.addEventListener("orientationchange", () => setTimeout(syncAppHeight, 80));
 
 if (!configured) {
