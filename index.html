@@ -13,9 +13,9 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
   <title>Chat de videos</title>
-  <link rel="stylesheet" href="styles.css?v=20261219h">
+  <link rel="stylesheet" href="styles.css?v=20261220a">
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script defer src="config.js?v=20261219h"></script>
+  <script defer src="config.js?v=20261220a"></script>
 </head>
 <body>
   <main id="authView" class="auth-view">
@@ -112,6 +112,7 @@
         </div>
         <button id="refreshStatusBtn" class="ghost">Actualizar</button>
       </header>
+      <div id="statusAgentFilter" class="agent-filter hidden" aria-label="Filtrar tarjetas de hoy por agente"></div>
       <div id="statusWrap" class="status-wrap">
         <article id="taskCard" class="task-card opaque">
           <div class="card-top">
@@ -153,11 +154,12 @@
         <button id="openChatBtn" class="primary" type="button">Abrir chat</button>
         <button id="downloadTxtBtn" type="button">Descargar lista TXT</button>
       </div>
+      <div id="historyAgentFilter" class="agent-filter hidden" aria-label="Filtrar historial por agente"></div>
       <p id="historyMessage" class="message history-message"></p>
       <div id="historyList" class="history-list"></div>
     </section>
   </main>
 
-  <script defer src="app.js?v=20261219h"></script>
+  <script defer src="app.js?v=20261220a"></script>
 </body>
 </html>

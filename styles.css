@@ -720,3 +720,34 @@ a { color: #53bdeb; }
   font-size: .8rem;
   font-weight: 800;
 }
+
+/* ---------- Filtro por agente (Estado e Historial) ---------- */
+.agent-filter {
+  flex: 0 0 auto;
+  display: flex;
+  gap: .45rem;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: .55rem calc(.8rem + var(--safe-right)) .15rem calc(.8rem + var(--safe-left));
+  background: var(--panel);
+}
+.agent-filter::-webkit-scrollbar { display: none; }
+.agent-filter.hidden { display: none; }
+.agent-chip {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: .35rem .85rem;
+  border-radius: 999px;
+  border: 1px solid var(--panel-3);
+  background: var(--panel-2, #202c33);
+  color: var(--text, #e9edef);
+  font-weight: 700;
+  font-size: .85rem;
+  cursor: pointer;
+}
+.agent-chip.active {
+  background: #005c4b;
+  border-color: #005c4b;
+  color: #d9fdd3;
+}

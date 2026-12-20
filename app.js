@@ -22,6 +22,7 @@ let replyTo = null;
 let messagesById = new Map();
 let chatPreviews = new Map();
 let previewChannel = null;
+let selectedAgentFilter = "all";
 const mobileQuery = window.matchMedia("(max-width: 760px)");
 
 function setMobileView(view) {
@@ -208,8 +209,10 @@ function previewText(chat) {
   if (!preview?.last_body) return chatSubtitle(chat);
   if (["queued", "processing"].includes(preview.last_status) &&
       preview.last_sender_user_id === currentUser?.id &&
-      ["chat1", "instrucciones-diarias"].includes(chat.slug)) {
-    return "jeygit está escribiendo…";
+      (chat.slug === "instrucciones-diarias" || /^chat\d+$/.test(chat.slug))) {
+    return chat.slug === "chat1" || chat.slug === "instrucciones-diarias"
+      ? "jeygit está escribiendo…"
+      : "está escribiendo…";
   }
   const clean = String(preview.last_body).replace(/\s+/g, " ").trim();
   const first40 = clean.slice(0, 40) + (clean.length > 40 ? "…" : "");
@@ -251,7 +254,7 @@ function renderChatList() {
             data-initial="${escapeHtml((chat.name || "?").trim().charAt(0).toUpperCase())}">
       <span class="chat-item-text">
         <strong>${escapeHtml(chat.name)}</strong>
-        <small class="${previewText(chat).startsWith("jeygit está") ? "typing-text" : unread ? "unread-text" : ""}">${escapeHtml(previewText(chat))}</small>
+        <small class="${previewText(chat).includes("está escribiendo") ? "typing-text" : unread ? "unread-text" : ""}">${escapeHtml(previewText(chat))}</small>
       </span>
       <span class="chat-item-side">
         ${preview?.last_at ? `<small class="chat-item-time ${unread ? "unread-time" : ""}">${formatMsgTime(preview.last_at)}</small>` : ""}
@@ -551,6 +554,44 @@ function historyCardHtml(task, complications, actions, videos, today) {
   </article>`;
 }
 
+function agentNumber(agent) {
+  const match = String(agent || "").match(/(\d+)$/);
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+}
+function sortAgents(agents) {
+  return [...new Set(agents)].sort((a, b) =>
+    agentNumber(a) - agentNumber(b) || String(a).localeCompare(String(b)));
+}
+function taskAgent(task) { return task.agent_chat || "chat1"; }
+// Chips Todos/chat1/chat2/... arriba de Estado e Historial. Solo aparecen
+// cuando hay 2+ agentes (o un filtro activo), para no meter ruido hoy.
+function renderAgentFilter(containerId, agents, reload) {
+  const box = $(containerId);
+  if (!box) return;
+  const list = sortAgents(agents);
+  if (selectedAgentFilter !== "all" && !list.includes(selectedAgentFilter)) {
+    list.push(selectedAgentFilter);
+  }
+  if (list.length < 2 && selectedAgentFilter === "all") {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  box.innerHTML = ["all", ...sortAgents(list)].map((agent) =>
+    `<button type="button" class="agent-chip ${selectedAgentFilter === agent ? "active" : ""}" data-agent="${escapeHtml(agent)}">${agent === "all" ? "Todos" : escapeHtml(agent)}</button>`
+  ).join("");
+  box.querySelectorAll(".agent-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      selectedAgentFilter = chip.dataset.agent;
+      reload();
+    });
+  });
+}
+function matchesAgentFilter(task) {
+  return selectedAgentFilter === "all" || taskAgent(task) === selectedAgentFilter;
+}
+
 async function loadHistory() {
   const today = todayInSantoDomingo();
   setText("historyMessage", "Cargando historial...");
@@ -580,7 +621,9 @@ async function loadHistory() {
   const compByTask = groupByTask(compRes.data);
   const actionsByTask = groupByTask(actionsRes.data);
   const videosByTask = groupByTask(videosRes.data);
-  const tasks = tasksRes.data || [];
+  const allTasks = tasksRes.data || [];
+  renderAgentFilter("historyAgentFilter", allTasks.map(taskAgent), loadHistory);
+  const tasks = allTasks.filter(matchesAgentFilter);
   const scheduled = tasks.filter((t) => isScheduledTask(t, today))
     .sort((a, b) => String(a.scheduled_start_at || a.task_date).localeCompare(String(b.scheduled_start_at || b.task_date)));
   const todays = tasks.filter((t) => !isScheduledTask(t, today) && t.task_date === today);
@@ -591,7 +634,9 @@ async function loadHistory() {
     : "";
   $("historyList").innerHTML =
     section("Programados", scheduled) + section("Hoy", todays) + section("Días pasados", past) ||
-    `<p class="muted">Todavía no hay tarjetas en el historial.</p>`;
+    (selectedAgentFilter === "all"
+      ? `<p class="muted">Todavía no hay tarjetas en el historial.</p>`
+      : `<p class="muted">Todavía no hay tarjetas de ${escapeHtml(selectedAgentFilter)} en el historial.</p>`);
 }
 
 async function downloadWatchedTxt() {
@@ -667,7 +712,10 @@ async function loadStatus() {
     const agent = task.agent_chat || "chat1";
     if (!byAgent.has(agent)) byAgent.set(agent, task);
   });
-  const agents = [...byAgent.keys()].sort();
+  const agents = sortAgents([...byAgent.keys()]);
+  renderAgentFilter("statusAgentFilter", agents, loadStatus);
+  const visibleAgents = agents.filter((agent) =>
+    selectedAgentFilter === "all" || agent === selectedAgentFilter);
   if (!agents.length) {
     wrap.innerHTML = `
       <article class="task-card opaque status-card">
@@ -676,8 +724,17 @@ async function loadStatus() {
         <p class="summary">Todavía no hay una tarea registrada para hoy.</p>
         <p class="muted" style="font-size:.8rem;margin:.35rem 0 0">Toca esta tarjeta para ver el historial de todos los días.</p>
       </article>`;
+  } else if (!visibleAgents.length) {
+    wrap.innerHTML = `
+      <article class="task-card opaque status-card">
+        <div class="card-top"><span class="badge">Sin tarjeta hoy</span>
+        <span class="agent-badge">${escapeHtml(selectedAgentFilter)}</span></div>
+        <h2>Tarea diaria de videos</h2>
+        <p class="summary">${escapeHtml(selectedAgentFilter)} todavía no tiene una tarea registrada para hoy.</p>
+        <p class="muted" style="font-size:.8rem;margin:.35rem 0 0">Toca esta tarjeta para ver el historial de todos los días.</p>
+      </article>`;
   } else {
-    wrap.innerHTML = agents.map((agent) => {
+    wrap.innerHTML = visibleAgents.map((agent) => {
       const task = byAgent.get(agent);
       return historyCardHtml(task, compByTask.get(task.id) || [],
         actionsByTask.get(task.id) || [], videosByTask.get(task.id) || [], today)
@@ -813,7 +870,7 @@ $("composer").addEventListener("submit", async (event) => {
   const body = $("messageInput").value.trim();
   if (!body) return;
 
-  const wakesAgent = ["instrucciones-diarias", "chat1"].includes(activeChat.slug);
+  const wakesAgent = activeChat.slug === "instrucciones-diarias" || /^chat\d+$/.test(activeChat.slug);
   const { error } = await supabaseClient.from("messages").insert({
     chat_id: activeChat.id,
     sender_user_id: currentUser.id,
